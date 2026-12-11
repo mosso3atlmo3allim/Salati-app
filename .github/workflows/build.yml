@@ -4,8 +4,7 @@ name: Build Salati APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   build:
@@ -15,123 +14,82 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Flutter
+      - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
 
-      - name: Extract project
-        id: project
+      - name: Extract Salati
         shell: bash
         run: |
-          set -euo pipefail
+          set -e
+          mkdir -p extracted
 
-          ZIP="$(find . -type f -name 'Salati_Offline_Quran_Source_AutoBuild.zip' -print -quit)"
-          if [ -z "$ZIP" ]; then
-            echo "Source ZIP not found"
-            exit 1
-          fi
+          unzip -o Salati_Offline_Quran_Source_AutoBuild.zip -d extracted
 
-          mkdir extracted
-          unzip -q "$ZIP" -d extracted
+          echo "PROJECT=$GITHUB_WORKSPACE/extracted/salati_check/salati" >> $GITHUB_ENV
 
-          PUBSPEC="$(find extracted -type f -name pubspec.yaml -print -quit)"
-          if [ -z "$PUBSPEC" ]; then
-            echo "pubspec.yaml not found"
-            exit 1
-          fi
+          test -f extracted/salati_check/salati/pubspec.yaml
+          test -f extracted/salati_check/salati/lib/main.dart
+          test -f extracted/salati_check/salati/assets/quran/quran-uthmani.xml
+          test -f extracted/salati_check/salati/scripts/prepare_quran.py
 
-          DIR="$(dirname "$PUBSPEC")"
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          grep -q 'class SalatiApp' extracted/salati_check/salati/lib/main.dart
 
-          test -f "$DIR/lib/main.dart"
-          test -f "$DIR/scripts/prepare_quran.py"
-          test -f "$DIR/assets/quran/quran-uthmani.xml"
-
-          grep -q 'SalatiApp' "$DIR/lib/main.dart"
-          echo "Correct Salati source found: $DIR"
-
-      - name: Generate fresh Android project
-        working-directory: ${{ steps.project.outputs.dir }}
+      - name: Create Android files
+        working-directory: extracted/salati_check/salati
         shell: bash
         run: |
-          set -euo pipefail
+          set -e
 
-          cp lib/main.dart "$RUNNER_TEMP/main.dart"
+          cp lib/main.dart /tmp/salati_main.dart
+
           rm -rf android
 
           flutter create --platforms=android --org com.example .
 
-          cp "$RUNNER_TEMP/main.dart" lib/main.dart
+          cp /tmp/salati_main.dart lib/main.dart
 
-          grep -q 'SalatiApp' lib/main.dart
-          echo "Salati application source preserved"
+          grep -q 'class SalatiApp' lib/main.dart
 
-      - name: Configure Android permissions
-        working-directory: ${{ steps.project.outputs.dir }}
+      - name: Add permissions
+        working-directory: extracted/salati_check/salati
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import xml.etree.ElementTree as ET
 
-          path = Path("android/app/src/main/AndroidManifest.xml")
-          tree = ET.parse(path)
-          root = tree.getroot()
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
 
-          ns = "http://schemas.android.com/apk/res/android"
-          ET.register_namespace("android", ns)
-
-          required = [
+          permissions = [
               "android.permission.INTERNET",
               "android.permission.ACCESS_FINE_LOCATION",
-              "android.permission.ACCESS_COARSE_LOCATION",
+              "android.permission.ACCESS_COARSE_LOCATION"
           ]
 
-          existing = {
-              item.get(f"{{{ns}}}name")
-              for item in root.findall("uses-permission")
-          }
+          for permission in permissions:
+              tag = f'<uses-permission android:name="{permission}"/>'
+              if permission not in s:
+                  s = s.replace("<application", tag + "\n    <application", 1)
 
-          for permission in required:
-              if permission not in existing:
-                  ET.SubElement(
-                      root,
-                      "uses-permission",
-                      {f"{{{ns}}}name": permission}
-                  )
-
-          app = root.find("application")
-          if app is None:
-              raise SystemExit("Android application element missing")
-
-          app.set(f"{{{ns}}}label", "صلاتي")
-
-          tree.write(path, encoding="utf-8", xml_declaration=True)
-          print("Permissions and Arabic app name configured")
+          s = s.replace('android:label="salati"', 'android:label="صلاتي"')
+          p.write_text(s)
           PY
 
-      - name: Verify original Quran
-        working-directory: ${{ steps.project.outputs.dir }}
+      - name: Verify Quran
+        working-directory: extracted/salati_check/salati
         run: python3 scripts/prepare_quran.py
 
-      - name: Get dependencies
-        working-directory: ${{ steps.project.outputs.dir }}
+      - name: Install packages
+        working-directory: extracted/salati_check/salati
         run: flutter pub get
 
-      - name: Verify application source
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: |
-          grep -q 'class SalatiApp' lib/main.dart
-          grep -q 'runApp(const SalatiApp())' lib/main.dart
-          echo "Salati source verified"
-
       - name: Build APK
-        working-directory: ${{ steps.project.outputs.dir }}
+        working-directory: extracted/salati_check/salati
         run: flutter build apk --release
 
       - name: Verify APK
-        working-directory: ${{ steps.project.outputs.dir }}
+        working-directory: extracted/salati_check/salati
         run: |
           test -s build/app/outputs/flutter-apk/app-release.apk
           ls -lh build/app/outputs/flutter-apk/app-release.apk
@@ -140,5 +98,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Salati-Android
-          path: ${{ steps.project.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
+          path: extracted/salati_check/salati/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
