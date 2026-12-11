@@ -7,6 +7,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
@@ -20,19 +21,21 @@ jobs:
           DIR=$(dirname "$(find project -name pubspec.yaml -print -quit)")
           echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
 
-      - name: Generate modern Android files
-        run: flutter create --platforms=android --org com.example .
+      - name: Recreate Android project
         working-directory: ${{ env.PROJECT_DIR }}
-
+        run: |
+          rm -rf android
+          flutter create --platforms=android --org com.example .
+          
       - name: Verify Quran
-        run: python3 scripts/prepare_quran.py
         working-directory: ${{ env.PROJECT_DIR }}
+        run: python3 scripts/prepare_quran.py
 
       - name: Build APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           flutter pub get
           flutter build apk --release
-        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
