@@ -84,9 +84,7 @@ jobs:
         working-directory: extracted/salati_check/salati
         run: flutter pub get
 
-      - name: Build APK
-        working-directory: extracted/salati_check/salati
-        run: flutter build apk --release
+  
 
       - name: Verify APK
         working-directory: extracted/salati_check/salati
