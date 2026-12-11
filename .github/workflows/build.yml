@@ -8,23 +8,34 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Download project
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
 
       - name: Extract project
         run: |
           unzip -o Salati_Offline_Quran_Source_AutoBuild.zip -d project
-          find project -maxdepth 3 -type f | head -100
+          DIR=$(dirname "$(find project -name pubspec.yaml -print -quit)")
+          echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+      - name: Generate modern Android files
+        run: flutter create --platforms=android --org com.example .
+        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Verify Quran
+        run: python3 scripts/prepare_quran.py
+        working-directory: ${{ env.PROJECT_DIR }}
 
       - name: Build APK
         run: |
-          cd project
-          find . -name pubspec.yaml -print
-          cd "$(dirname "$(find . -name pubspec.yaml | head -1)")"
           flutter pub get
           flutter build apk --release
+        working-directory: ${{ env.PROJECT_DIR }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: salati-release-apk
+          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
