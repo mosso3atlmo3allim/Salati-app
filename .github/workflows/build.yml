@@ -4,75 +4,109 @@ name: Build Salati APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
-      - name: Extract Salati source
+      - name: Extract and locate Salati project
+        id: source
         shell: bash
         run: |
-          ZIP=$(find . -name "Salati_Offline_Quran_Source_AutoBuild.zip" -print -quit)
-          test -n "$ZIP"
-          mkdir extracted
-          unzip -q "$ZIP" -d extracted
-          PUBSPEC=$(find extracted -name pubspec.yaml -print -quit)
-          test -n "$PUBSPEC"
-          PROJECT_DIR=$(dirname "$PUBSPEC")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          set -e
 
-      - name: Recreate Android without losing Salati
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          cp lib/main.dart "$RUNNER_TEMP/salati_main.dart"
-          rm -rf android
-          flutter create --platforms=android --org com.example .
-          cp "$RUNNER_TEMP/salati_main.dart" lib/main.dart
-          grep -q "class SalatiApp" lib/main.dart
+          ZIP=$(find . -type f -name "Salati_Offline_Quran_Source_AutoBuild.zip" -print -quit)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Source ZIP not found"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
+
+          PUBSPEC=$(find extracted -type f -name pubspec.yaml -print -quit)
+
+          if [ -z "$PUBSPEC" ]; then
+            echo "ERROR: pubspec.yaml not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PUBSPEC")
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          echo "Project found: $PROJECT_DIR"
+
+          test -f "$PROJECT_DIR/lib/main.dart"
+          test -f "$PROJECT_DIR/assets/quran/quran-uthmani.xml"
+          test -f "$PROJECT_DIR/scripts/prepare_quran.py"
+
+          grep -q "class SalatiApp" "$PROJECT_DIR/lib/main.dart"
+          grep -q "runApp(const SalatiApp())" "$PROJECT_DIR/lib/main.dart"
+
           echo "SALATI SOURCE VERIFIED"
 
-      - name: Restore location permissions
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Generate Android platform safely
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-          permissions = '''
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-          '''
-          s = s.replace("<application", permissions + "\n    <application", 1)
-          p.write_text(s)
-          PY
+          set -e
+
+          cp lib/main.dart "$RUNNER_TEMP/salati_main.dart"
+          cp android/app/src/main/AndroidManifest.xml "$RUNNER_TEMP/salati_manifest.xml"
+          cp android/app/src/main/kotlin/com/example/salati/MainActivity.kt "$RUNNER_TEMP/salati_activity.kt"
+
+          rm -rf android
+
+          flutter create --platforms=android --org com.example .
+
+          cp "$RUNNER_TEMP/salati_main.dart" lib/main.dart
+          cp "$RUNNER_TEMP/salati_manifest.xml" android/app/src/main/AndroidManifest.xml
+          cp "$RUNNER_TEMP/salati_activity.kt" android/app/src/main/kotlin/com/example/salati/MainActivity.kt
+
+          grep -q "class SalatiApp" lib/main.dart
+          grep -q "ACCESS_FINE_LOCATION" android/app/src/main/AndroidManifest.xml
+          grep -q "ACCESS_COARSE_LOCATION" android/app/src/main/AndroidManifest.xml
+
+          echo "SALATI CODE AND LOCATION PERMISSIONS VERIFIED"
 
       - name: Verify original Quran
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: python3 scripts/prepare_quran.py
 
-      - name: Install dependencies
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Get Flutter dependencies
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: flutter pub get
 
-      - name: Build APK
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Build release APK
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: flutter build apk --release
 
-      - name: Verify Salati APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: test -s build/app/outputs/flutter-apk/app-release.apk
+      - name: Verify APK
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          echo "APK created successfully"
+          ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload Salati APK
         uses: actions/upload-artifact@v4
         with:
           name: Salati-Android
-          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ steps.source.outputs.project_dir }}/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
