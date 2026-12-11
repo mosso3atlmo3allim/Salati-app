@@ -3,42 +3,89 @@ name: Build Salati APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
       - name: Extract project
         run: |
           unzip -o Salati_Offline_Quran_Source_AutoBuild.zip -d project
+          find project -name pubspec.yaml
+
+      - name: Locate project
+        run: |
           DIR=$(dirname "$(find project -name pubspec.yaml -print -quit)")
           echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
+          test -f "$DIR/pubspec.yaml"
 
-      - name: Recreate Android project
-        working-directory: ${{ env.PROJECT_DIR }}
+      - name: Recreate Android platform
         run: |
+          cd "$PROJECT_DIR"
           rm -rf android
-          flutter create --platforms=android --org com.example .
-          
-      - name: Verify Quran
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: python3 scripts/prepare_quran.py
+          flutter create --overwrite --platforms=android --org com.example .
+          test -f android/app/src/main/AndroidManifest.xml
+          cat android/app/src/main/AndroidManifest.xml
+
+      - name: Verify Android embedding
+        run: |
+          FILE="$PROJECT_DIR/android/app/src/main/AndroidManifest.xml"
+          if grep -q 'io.flutter.app.FlutterApplication' "$FILE"; then
+            echo "Old Android embedding detected"
+            exit 1
+          fi
+          if grep -q 'android:value="1"' "$FILE"; then
+            echo "Old Flutter embedding detected"
+            exit 1
+          fi
+
+      - name: Restore location permissions
+        run: |
+          python3 - "$PROJECT_DIR/android/app/src/main/AndroidManifest.xml" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          marker = '<application'
+          permissions = '''
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+          '''
+          if 'ACCESS_FINE_LOCATION' not in s:
+              s = s.replace(marker, permissions + '\n    ' + marker, 1)
+          p.write_text(s)
+          PY
+
+      - name: Verify original Quran
+        run: |
+          python3 "$PROJECT_DIR/scripts/prepare_quran.py"
+
+      - name: Get packages
+        run: |
+          cd "$PROJECT_DIR"
+          flutter pub get
 
       - name: Build APK
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          flutter pub get
+          cd "$PROJECT_DIR"
           flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: salati-release-apk
-          path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          name: Salati-Android
+          path: project/**/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
