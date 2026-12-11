@@ -4,88 +4,69 @@ name: Build Salati APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Flutter
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Extract project
+      - name: Extract the real Salati project
+        shell: bash
         run: |
-          unzip -o Salati_Offline_Quran_Source_AutoBuild.zip -d project
-          find project -name pubspec.yaml
-
-      - name: Locate project
-        run: |
-          DIR=$(dirname "$(find project -name pubspec.yaml -print -quit)")
-          echo "PROJECT_DIR=$DIR" >> $GITHUB_ENV
-          test -f "$DIR/pubspec.yaml"
-
-      - name: Recreate Android platform
-        run: |
-          cd "$PROJECT_DIR"
-          rm -rf android
-          flutter create --overwrite --platforms=android --org com.example .
-          test -f android/app/src/main/AndroidManifest.xml
-          cat android/app/src/main/AndroidManifest.xml
-
-      - name: Verify Android embedding
-        run: |
-          FILE="$PROJECT_DIR/android/app/src/main/AndroidManifest.xml"
-          if grep -q 'io.flutter.app.FlutterApplication' "$FILE"; then
-            echo "Old Android embedding detected"
-            exit 1
-          fi
-          if grep -q 'android:value="1"' "$FILE"; then
-            echo "Old Flutter embedding detected"
+          ZIP=$(find . -type f -name "Salati_Offline_Quran_Source_AutoBuild.zip" -print -quit)
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Salati source ZIP not found"
             exit 1
           fi
 
-      - name: Restore location permissions
-        run: |
-          python3 - "$PROJECT_DIR/android/app/src/main/AndroidManifest.xml" <<'PY'
-          import sys
-          from pathlib import Path
-          p = Path(sys.argv[1])
-          s = p.read_text()
-          marker = '<application'
-          permissions = '''
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
-          '''
-          if 'ACCESS_FINE_LOCATION' not in s:
-              s = s.replace(marker, permissions + '\n    ' + marker, 1)
-          p.write_text(s)
-          PY
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
 
-      - name: Verify original Quran
-        run: |
-          python3 "$PROJECT_DIR/scripts/prepare_quran.py"
+          PUBSPEC=$(find extracted -type f -name pubspec.yaml -print -quit)
+          if [ -z "$PUBSPEC" ]; then
+            echo "ERROR: pubspec.yaml not found"
+            exit 1
+          fi
 
-      - name: Get packages
-        run: |
-          cd "$PROJECT_DIR"
-          flutter pub get
+          PROJECT_DIR=$(dirname "$PUBSPEC")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Build APK
-        run: |
-          cd "$PROJECT_DIR"
-          flutter build apk --release
+          if ! grep -q "SalatiApp" "$PROJECT_DIR/lib/main.dart"; then
+            echo "ERROR: This is not the real Salati application"
+            exit 1
+          fi
 
-      - name: Upload APK
+          echo "Real Salati project found: $PROJECT_DIR"
+
+      - name: Generate Android platform
+        working-directory: extracted/salati_check/salati
+        run: flutter create --overwrite --platforms=android --org com.example .
+
+      - name: Verify Quran source
+        working-directory: extracted/salati_check/salati
+        run: python3 scripts/prepare_quran.py
+
+      - name: Get dependencies
+        working-directory: extracted/salati_check/salati
+        run: flutter pub get
+
+      - name: Build Salati APK
+        working-directory: extracted/salati_check/salati
+        run: flutter build apk --release
+
+      - name: Upload Salati APK
         uses: actions/upload-artifact@v4
         with:
           name: Salati-Android
-          path: project/**/build/app/outputs/flutter-apk/app-release.apk
+          path: extracted/salati_check/salati/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
