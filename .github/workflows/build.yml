@@ -3,6 +3,12 @@ name: Build Salati APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,46 +18,88 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract project
+      - name: Extract Salati Project
+        shell: bash
         run: |
-          set -eux
-          unzip -o Salati_Offline_Quran_Source_AutoBuild.zip -d extracted
-          PROJECT=$(find extracted -name pubspec.yaml -print -quit | xargs dirname)
-          test -n "$PROJECT"
+          set -euo pipefail
+
+          mkdir -p extracted
+
+          ARCHIVE=$(find . -maxdepth 1 -type f \
+            -iname 'Salati_Offline_Quran_Source_AutoBuild*.zip' \
+            -print -quit)
+
+          if [ -z "$ARCHIVE" ]; then
+            echo "ERROR: Salati ZIP archive not found"
+            ls -lah
+            exit 1
+          fi
+
+          echo "Archive: $ARCHIVE"
+          unzip -q "$ARCHIVE" -d extracted
+
+          PUBSPEC=$(find extracted -type f \
+            -name pubspec.yaml -print -quit)
+
+          if [ -z "$PUBSPEC" ]; then
+            echo "ERROR: pubspec.yaml not found"
+            exit 1
+          fi
+
+          PROJECT="${PUBSPEC%/pubspec.yaml}"
+
+          echo "Project: $PROJECT"
+
           cp -a "$PROJECT"/. .
+
           test -f pubspec.yaml
-          ls -la
+          test -f lib/main.dart
+          test -f scripts/prepare_quran.py
+          test -f assets/quran/quran-uthmani.xml
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
-      - name: Check Quran files
-        run: |
-          ls -la
-          test -f scripts/prepare_quran.py
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Verify Quran
-        run: python3 scripts/prepare_quran.py
-
-      - name: Generate Android
-        run: flutter create --platforms=android --org com.example .
-
-      - name: Install packages
-        run: flutter pub get
-
-      - name: Build APK
-        run: flutter build apk --release
-
-      - name: Check APK
         run: |
-          ls -lah build/app/outputs/flutter-apk/
-          test -s build/app/outputs/flutter-apk/app-release.apk
+          python3 scripts/prepare_quran.py
 
-      - name: Upload APK
+      - name: Generate Android Platform
+        run: |
+          flutter create --platforms=android --org com.example .
+
+      - name: Flutter Dependencies
+        run: |
+          flutter pub get
+
+      - name: Build Release APK
+        run: |
+          flutter build apk --release
+
+      - name: Verify APK
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      - name: Upload Salati APK
         uses: actions/upload-artifact@v4
         with:
           name: Salati-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+          retention-days: 14
