@@ -30,29 +30,21 @@ jobs:
             -print -quit)
 
           if [ -z "$ARCHIVE" ]; then
-            echo "ERROR: Salati ZIP archive not found"
+            echo "ZIP archive not found!"
             ls -lah
             exit 1
           fi
 
-          echo "Archive: $ARCHIVE"
           unzip -q "$ARCHIVE" -d extracted
 
           PUBSPEC=$(find extracted -type f \
             -name pubspec.yaml -print -quit)
 
-          if [ -z "$PUBSPEC" ]; then
-            echo "ERROR: pubspec.yaml not found"
-            exit 1
-          fi
+          test -n "$PUBSPEC"
 
           PROJECT="${PUBSPEC%/pubspec.yaml}"
-
-          echo "Project: $PROJECT"
-
           cp -a "$PROJECT"/. .
 
-          test -f pubspec.yaml
           test -f lib/main.dart
           test -f scripts/prepare_quran.py
           test -f assets/quran/quran-uthmani.xml
@@ -63,37 +55,50 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+      - name: Fix RTL Compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          file = Path("lib/main.dart")
+          code = file.read_text(encoding="utf-8")
+
+          old = "TextDirection.rtl"
+          new = "TextDirection.values[1]"
+
+          count = code.count(old)
+
+          if count == 0:
+              raise SystemExit("RTL pattern not found in main.dart")
+
+          code = code.replace(old, new)
+          file.write_text(code, encoding="utf-8")
+
+          print(f"Fixed {count} RTL references")
+          PY
 
       - name: Verify Quran
-        run: |
-          python3 scripts/prepare_quran.py
+        run: python3 scripts/prepare_quran.py
 
-      - name: Generate Android Platform
-        run: |
-          flutter create --platforms=android --org com.example .
+      - name: Generate Android
+        run: flutter create --platforms=android --org com.example .
 
-      - name: Flutter Dependencies
-        run: |
-          flutter pub get
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Analyze Flutter
+        run: flutter analyze --no-pub
 
       - name: Build Release APK
-        run: |
-          flutter build apk --release
+        run: flutter build apk --release
 
       - name: Verify APK
         run: |
           APK="build/app/outputs/flutter-apk/app-release.apk"
-
-          if [ ! -s "$APK" ]; then
-            echo "ERROR: APK was not generated"
-            exit 1
-          fi
-
+          test -s "$APK"
           ls -lh "$APK"
 
       - name: Upload Salati APK
