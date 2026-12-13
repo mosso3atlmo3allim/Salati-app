@@ -7,21 +7,30 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Extract project
         run: |
-          unzip -q Salati_Offline_Quran_Source_AutoBuild.zip -d extracted
+          set -eux
+          unzip -o Salati_Offline_Quran_Source_AutoBuild.zip -d extracted
           PROJECT=$(find extracted -name pubspec.yaml -print -quit | xargs dirname)
           test -n "$PROJECT"
           cp -a "$PROJECT"/. .
+          test -f pubspec.yaml
+          ls -la
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+
+      - name: Check Quran files
+        run: |
+          ls -la
+          test -f scripts/prepare_quran.py
 
       - name: Verify Quran
         run: python3 scripts/prepare_quran.py
@@ -35,8 +44,14 @@ jobs:
       - name: Build APK
         run: flutter build apk --release
 
+      - name: Check APK
+        run: |
+          ls -lah build/app/outputs/flutter-apk/
+          test -s build/app/outputs/flutter-apk/app-release.apk
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Salati-APK
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
